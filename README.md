@@ -7,10 +7,13 @@
 商品接口返回了状态码、分页信息和商品列表。页面只需要总数和商品数组？定义一个 `Product` 就够了。
 
 ```swift
+// 直接传入网络返回的 Data，初始化一次即可。
 let json = try await JSON(data: data)
 
+// 按声明类型把字符串总数转为整数。
 let total: Int? = json["data.total"]
 let firstName: String? = json["data.products.0.name"]
+// 只解码商品数组，不需要外层响应模型。
 let products: [Product] = try json["data.products"].decode()
 ```
 
@@ -18,7 +21,7 @@ let products: [Product] = try json["data.products"].decode()
 - **动态读取与原生模型混用**　先判断业务状态，再把选中的数组交给 `JSONDecoder`。无需声明外层响应和分页模型。
 - **按需转换，保留原文**　初始化时校验整份 UTF-8 输入并记录位置。读取某个字段时才转换它，数字 `19.9900` 也能按原样取回。
 
-[安装](#安装) · [快速上手](#快速上手) · [读取字段](#读取字段) · [处理失败](#处理失败) · [数组与模型](#数组与模型) · [数字与原文](#数字与原文) · [常见问题](#常见问题)
+[安装](#安装) · [快速上手](#快速上手) · [读取字段](#读取字段) · [处理失败](#处理失败) · [数组与模型](#数组与模型) · [数字与原文](#数字与原文) · [数据如何流转](#数据如何流转) · [性能表现](#性能表现) · [常见问题](#常见问题)
 
 ## 安装
 
@@ -38,12 +41,14 @@ https://github.com/snoux/CryoJSON.git
 在包的 `dependencies` 数组中加入
 
 ```swift
+// 跟踪开发分支，当前尚无正式标签。
 .package(url: "https://github.com/snoux/CryoJSON.git", branch: "develop")
 ```
 
 在使用它的 target 的 `dependencies` 数组中加入
 
 ```swift
+// 将库链接到使用它的目标。
 .product(name: "CryoJSON", package: "CryoJSON")
 ```
 
@@ -57,6 +62,7 @@ https://github.com/snoux/CryoJSON.git
 import Foundation
 import CryoJSON
 
+// 只声明列表需要的字段，价格稍后单独读取。
 struct Product: Decodable {
     let id: Int
     let name: String
@@ -77,9 +83,12 @@ let text = #"""
 }
 """#
 
+// 从完整响应创建根节点，非法 JSON 会在这里抛错。
 let json = try await JSON(string: text)
+// 状态码是必填项，读取失败时不能用默认值代替。
 let code: Int = try json["code"].read()
 
+// 业务成功后再构造商品模型。
 if code == 200 {
     let total: Int? = json["data.total"]
     let products: [Product] = try json["data.products"].decode()
@@ -92,14 +101,33 @@ if code == 200 {
 
 网络请求已经返回 `Data` 时，直接用 `try await JSON(data: data)`。只有初始化需要 `await`。后续示例沿用上面的 `json` 和 `Product`，可以按顺序接着运行。
 
+## 数据如何流转
+
+沿用上面的响应，三个操作共享同一份文档。读取首行名称时，无需先构造整页商品。
+
+```mermaid
+flowchart TD
+    A["Data / String"] --> B["校验 UTF-8 和 JSON 结构"]
+    B --> C["保留原始字节，建立位置索引"]
+    C --> D["定位 data.products"]
+    D -->|"0.name"| E["读取首行名称"]
+    D -->|"decode()"| F["选中数组的字节范围"]
+    D -->|"rawData()"| G["复制数组原文"]
+    E --> H["String"]
+    F --> I["JSONDecoder"] --> J["[Product]"]
+    G --> K["Data"]
+```
+
 ## 读取字段
 
 路径从当前节点开始。可以一次写完整条路径，也可以保存常用的中间节点。
 
 ```swift
+// 保存中间节点，后面的路径从 data 开始。
 let page = json["data"]
 let first = page["products"][0]
 
+// 同一个节点可以按不同类型读取字段。
 let name: String = first["name"]                  // "Notebook"
 let id: String? = first["id"]                     // "7"
 let count: Int? = page["total"]                   // 42
@@ -110,6 +138,7 @@ let price = json["data.products.0.price"].decimal // 19.99
 
 ```swift
 let labels = try await JSON(string: #"{"user.name":"Alias","user":{"name":"Mia"}}"#)
+// 普通下标把点号当分隔符，key: 保留键名中的点号。
 let nested: String = labels["user.name"]        // "Mia"
 let literal: String = labels[key: "user.name"]   // "Alias"
 ```
@@ -119,11 +148,13 @@ let literal: String = labels[key: "user.name"]   // "Alias"
 用同一个缺失的字段，看三种读取方式的区别。
 
 ```swift
+// 标题缺失时，分别使用默认值、保留 nil 或指定占位文案。
 let title: String = json["data.title"]             // ""
 let subtitle: String? = json["data.title"]         // nil
 let display = json["data.title"].string ?? "Shop"  // "Shop"
 
 do {
+    // 必填字段用 read()，失败时可查看具体路径和原因。
     let required: String = try json["data.title"].read()
     print(required)
 } catch let error as JSONError {
@@ -141,6 +172,7 @@ do {
 需要区分服务端明确返回的 `null` 和缺失字段时，直接检查节点。
 
 ```swift
+// 服务端明确给了 null，另外两次查询则找不到节点。
 print(json["data.next_page"].isNull)    // true
 print(json["data.title"].isMissing)     // true
 print(json["data.products"][99].isMissing) // true
@@ -152,7 +184,9 @@ print(json["data.products"][99].isMissing) // true
 
 ```swift
 let list = json["data.products"]
+// 只取名称时，跳过没有可读名称的行。
 let names = list.array?.compactMap { $0["name"].string } // ["Notebook", "Pen"]
+// 同一个模型可以解码单行，也可以解码整页。
 let product = try list[0].decode(Product.self)
 let all = try list.decode([Product].self)
 ```
@@ -168,6 +202,7 @@ struct Stock: Decodable { let itemId: Int }
 
 let inventory = try await JSON(string: #"{"stock_list":[{"item_id":7}]}"#)
 let decoder = JSONDecoder()
+// 只转换数组内部的 item_id，外层仍用 stock_list。
 decoder.keyDecodingStrategy = .convertFromSnakeCase
 
 let stock: [Stock] = try inventory["stock_list"].decode(using: decoder)
@@ -186,6 +221,7 @@ struct PriceTag: CryoJSONParseable {
     let price: Decimal
 
     init?(json: JSON) {
+        // 把数字编号读成字符串，价格无效时拒绝这一行。
         guard let id: String = json["id"],
               let price = json["price"].decimal else { return nil }
         self.id = id
@@ -193,6 +229,7 @@ struct PriceTag: CryoJSONParseable {
     }
 }
 
+// 数组中每个商品都会传给上面的初始化器。
 let tags = try json["data.products"].decode([PriceTag].self)
 print(tags[0].id, tags[0].price) // 7 19.99
 ```
@@ -204,10 +241,12 @@ print(tags[0].id, tags[0].price) // 7 19.99
 **金额校验请用 `try read(Decimal.self)`。** 非可选下标在转换失败时返回 0，无法区分非法金额和真实的零元。
 
 ```swift
+// 用 Decimal 校验数值，用 String 保留尾零。
 let amount = try json["data.products.0.price"].read(Decimal.self)
 let original: String = json["data.products.0.price"]
 print(amount, original) // 19.99 19.9900
 
+// 需要独立的 Data 时，只复制选中的数组。
 let bytes = try json["data.products"].rawData()
 let items = try JSONDecoder().decode([Product].self, from: bytes)
 ```
@@ -222,6 +261,23 @@ let items = try JSONDecoder().decode([Product].self, from: bytes)
 - 原生模型里的 `Decimal` 遵循 Foundation 的精度规则，超长数字可能舍入。业务小数位数和取值范围由应用校验。
 
 </details>
+
+## 性能表现
+
+**同一页 194 件商品，外层数据变多，解码要多花多久？**
+
+固定商品数组为 10,107 字节，每条解码 `id`、`title` 和 `price`。在数组前后增加无关的小对象，分别测量初始化和首次解码。下表为耗时中位数，单位为微秒（µs），越低越好。
+
+| 响应大小 | 商品占比 | 初始化 | 定位并解码数组 | 总耗时 |
+| ---: | ---: | ---: | ---: | ---: |
+| 11,230 B | 90% | 52.29 | 149.46 | 201.75 |
+| 20,214 B | 50% | 116.21 | 154.60 | 271.31 |
+| 101,070 B | 10% | 426.21 | 155.23 | 581.94 |
+| 1,010,700 B | 1% | 4,164.52 | 159.38 | 4,327.88 |
+
+初始化需要检查整个响应。数组内容相同时，额外的字段主要增加初始化耗时，模型解码只处理选中的数组。
+
+> Apple M4 · macOS 27.3 · Swift 6.4.4 · `-O` · 每组 48–240 次。输入为内存中的 Data，不含网络和文件读取。各列独立取中位数，总耗时不一定等于前两列之和。结果仅代表本机样本。
 
 ## 常见问题
 

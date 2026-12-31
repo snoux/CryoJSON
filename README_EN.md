@@ -7,10 +7,13 @@
 A store endpoint returns a status code, pagination metadata and a list of products. To show the total and the products, all you need is a `Product` model.
 
 ```swift
+// Initialize once with the Data returned by your network request.
 let json = try await JSON(data: data)
 
+// Read the string count as an optional integer.
 let total: Int? = json["data.total"]
 let firstName: String? = json["data.products.0.name"]
+// Decode just the product array without a response wrapper.
 let products: [Product] = try json["data.products"].decode()
 ```
 
@@ -18,7 +21,7 @@ let products: [Product] = try json["data.products"].decode()
 - **Mix dynamic fields with native models.** Check the status code first, then pass just the selected array to `JSONDecoder`. Skip the response and pagination wrappers.
 - **Convert values on demand.** CryoJSON validates the full UTF-8 input and records byte ranges during initialization. It converts a field when you read it and can return the original spelling of numbers such as `19.9900`.
 
-[Installation](#installation) · [Quick start](#quick-start) · [Reading fields](#reading-fields) · [Handling failures](#handling-failures) · [Arrays and models](#arrays-and-models) · [Numbers and raw JSON](#numbers-and-raw-json) · [FAQ](#faq)
+[Installation](#installation) · [Quick start](#quick-start) · [Reading fields](#reading-fields) · [Handling failures](#handling-failures) · [Arrays and models](#arrays-and-models) · [Numbers and raw JSON](#numbers-and-raw-json) · [Data flow](#data-flow) · [Performance](#performance) · [FAQ](#faq)
 
 ## Installation
 
@@ -38,12 +41,14 @@ There is no tagged release yet. The development branch changes as work continues
 Add this entry to the package’s `dependencies` array.
 
 ```swift
+// Track the development branch until a release is tagged.
 .package(url: "https://github.com/snoux/CryoJSON.git", branch: "develop")
 ```
 
 Add the product to your target’s `dependencies` array.
 
 ```swift
+// Link the library to the target that imports it.
 .product(name: "CryoJSON", package: "CryoJSON")
 ```
 
@@ -57,6 +62,7 @@ Paste this example into `main.swift` in a Swift executable. In an app, put the i
 import Foundation
 import CryoJSON
 
+// Model only the list fields. Read the price separately below.
 struct Product: Decodable {
     let id: Int
     let name: String
@@ -77,9 +83,12 @@ let text = #"""
 }
 """#
 
+// Create the root node. Invalid JSON throws here.
 let json = try await JSON(string: text)
+// Require a valid status code instead of falling back to zero.
 let code: Int = try json["code"].read()
 
+// Build product models only after the business check passes.
 if code == 200 {
     let total: Int? = json["data.total"]
     let products: [Product] = try json["data.products"].decode()
@@ -92,14 +101,33 @@ if code == 200 {
 
 If your networking code already returns `Data`, use `try await JSON(data: data)`. Only initialization requires `await`. The examples below reuse `json` and `Product` and can run in order after the quick start.
 
+## Data flow
+
+All three operations share the document above. Reading the first name does not require building the whole product list.
+
+```mermaid
+flowchart TD
+    A["Data / String"] --> B["Validate UTF-8 and JSON structure"]
+    B --> C["Keep source bytes and index ranges"]
+    C --> D["Locate data.products"]
+    D -->|"0.name"| E["Read the first name"]
+    D -->|"decode()"| F["Select the array byte range"]
+    D -->|"rawData()"| G["Copy the raw array"]
+    E --> H["String"]
+    F --> I["JSONDecoder"] --> J["[Product]"]
+    G --> K["Data"]
+```
+
 ## Reading fields
 
 Paths start at the current node. Use a dotted path for one lookup or keep a node for several reads.
 
 ```swift
+// Keep the page node so subsequent paths start at data.
 let page = json["data"]
 let first = page["products"][0]
 
+// Choose the result type for each field on the same node.
 let name: String = first["name"]                  // "Notebook"
 let id: String? = first["id"]                     // "7"
 let count: Int? = page["total"]                   // 42
@@ -110,6 +138,7 @@ Array indices start at zero. Use `[key:]` for an empty key or a literal key cont
 
 ```swift
 let labels = try await JSON(string: #"{"user.name":"Alias","user":{"name":"Mia"}}"#)
+// A normal subscript splits on dots. Use key: to keep a literal dot.
 let nested: String = labels["user.name"]        // "Mia"
 let literal: String = labels[key: "user.name"]   // "Alias"
 ```
@@ -119,11 +148,13 @@ let literal: String = labels[key: "user.name"]   // "Alias"
 Here’s what happens when you read the same missing field three ways.
 
 ```swift
+// Use the default, keep nil or provide your own placeholder.
 let title: String = json["data.title"]             // ""
 let subtitle: String? = json["data.title"]         // nil
 let display = json["data.title"].string ?? "Shop"  // "Shop"
 
 do {
+    // Use read() for required fields to get the failing path and reason.
     let required: String = try json["data.title"].read()
     print(required)
 } catch let error as JSONError {
@@ -141,6 +172,7 @@ do {
 Inspect the node to distinguish an explicit `null` from an absent field.
 
 ```swift
+// The server sent null here. The next two lookups find no node.
 print(json["data.next_page"].isNull)    // true
 print(json["data.title"].isMissing)     // true
 print(json["data.products"][99].isMissing) // true
@@ -152,7 +184,9 @@ print(json["data.products"][99].isMissing) // true
 
 ```swift
 let list = json["data.products"]
+// Skip rows without a readable name when collecting names.
 let names = list.array?.compactMap { $0["name"].string } // ["Notebook", "Pen"]
+// Decode one row or the whole page with the same model.
 let product = try list[0].decode(Product.self)
 let all = try list.decode([Product].self)
 ```
@@ -168,6 +202,7 @@ struct Stock: Decodable { let itemId: Int }
 
 let inventory = try await JSON(string: #"{"stock_list":[{"item_id":7}]}"#)
 let decoder = JSONDecoder()
+// Map item_id inside the array. Keep stock_list in the outer path.
 decoder.keyDecodingStrategy = .convertFromSnakeCase
 
 let stock: [Stock] = try inventory["stock_list"].decode(using: decoder)
@@ -186,6 +221,7 @@ struct PriceTag: CryoJSONParseable {
     let price: Decimal
 
     init?(json: JSON) {
+        // Read the numeric ID as text and reject an invalid price.
         guard let id: String = json["id"],
               let price = json["price"].decimal else { return nil }
         self.id = id
@@ -193,6 +229,7 @@ struct PriceTag: CryoJSONParseable {
     }
 }
 
+// Pass each product to the initializer above.
 let tags = try json["data.products"].decode([PriceTag].self)
 print(tags[0].id, tags[0].price) // 7 19.99
 ```
@@ -204,10 +241,12 @@ If the initializer returns `nil`, array decoding stops at that row and the error
 **Validate amounts with `try read(Decimal.self)`.** A nonoptional subscript returns zero on failure, so it cannot distinguish an invalid price from a free item.
 
 ```swift
+// Validate the decimal value and keep trailing zeros in the string.
 let amount = try json["data.products.0.price"].read(Decimal.self)
 let original: String = json["data.products.0.price"]
 print(amount, original) // 19.99 19.9900
 
+// Copy just the selected array when you need independent Data.
 let bytes = try json["data.products"].rawData()
 let items = try JSONDecoder().decode([Product].self, from: bytes)
 ```
@@ -222,6 +261,23 @@ On overflow or loss of precision, `read(Decimal.self)` throws a `JSONError` with
 - Foundation may round long numbers in native `Decimal` properties. Check business rules such as scale and allowed ranges in your app.
 
 </details>
+
+## Performance
+
+**How much does a larger response affect the same 194 products?**
+
+The product array stays at 10,107 bytes. Each row decodes `id`, `title` and `price`. We added unrelated small objects before and after the array. Times are medians in microseconds (µs). Lower is better.
+
+| Response size | Array share | Initialization | Select and decode | Total |
+| ---: | ---: | ---: | ---: | ---: |
+| 11,230 B | 90% | 52.29 | 149.46 | 201.75 |
+| 20,214 B | 50% | 116.21 | 154.60 | 271.31 |
+| 101,070 B | 10% | 426.21 | 155.23 | 581.94 |
+| 1,010,700 B | 1% | 4,164.52 | 159.38 | 4,327.88 |
+
+Initialization checks the entire response. With the array held constant, most of the extra time goes into initialization. The model decoder receives only the selected array.
+
+> Apple M4 · macOS 27.3 · Swift 6.4.4 · `-O` · 48–240 samples per case. Inputs were in memory, excluding network and file I/O. Medians are independent, so the two stages may not add up to the total. Results are specific to this setup.
 
 ## FAQ
 
