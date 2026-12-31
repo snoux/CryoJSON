@@ -32,12 +32,12 @@ import CryoJSON
             keys = decoder.codingPath.map { $0.intValue.map(String.init) ?? $0.stringValue }
         }
     }
-    struct Saved: CryoJSONParseable {
+    struct Saved {
         let value: JSON
         init?(json: JSON) { value = json }
     }
     let json = try await JSON(string: #"{"a.b":[{},{"x":[null,{"n":12}]}]}"#)
-    let saved = try json[key: "a.b"].decode([Saved].self)
+    let saved = try json[key: "a.b"].mapRows(Saved.init(json:))
     let items = try #require(saved.last?.value["x"].array)
     #expect(items[1]["n"].int == 12)
     #expect(try items[1]["n"].decode(Location.self).keys.isEmpty)
@@ -51,7 +51,7 @@ import CryoJSON
         } catch let error as JSONError { #expect(error.path == path) }
     }
     do {
-        _ = try saved[1].value["x"].decode([Saved].self)
+        _ = try saved[1].value["x"].mapRows(Saved.init(json:))
         Issue.record("Expected null")
     } catch let error as JSONError {
         #expect(error.path == ["a.b","1","x","0"] && error.reason == .null)

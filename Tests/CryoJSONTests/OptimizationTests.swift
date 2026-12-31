@@ -52,7 +52,7 @@ import CryoJSON
 }
 
 @Test func batchFailureAndRetainedRows() async throws {
-    struct Row: CryoJSONParseable {
+    struct Row {
         let node: JSON
         init?(json: JSON) {
             guard let _: Int = json["id"] else { return nil }
@@ -60,12 +60,12 @@ import CryoJSON
         }
     }
     let valid = (0..<129).map { "{\"id\":\($0)}" }.joined(separator: ",")
-    let rows = try await JSON(string: "[[\(valid)]]")[0].decode([Row].self)
+    let rows = try await JSON(string: "[[\(valid)]]")[0].mapRows(Row.init(json:))
     #expect(rows.count == 129 && rows[64].node["id"].int == 64 && rows[128].node["id"].int == 128)
     for bad in ["null","{}"] {
         let input = try await JSON(string: "{\"data\":[[\(valid),\(bad),null]]}")
         do {
-            _ = try input["data"][0].decode([Row].self)
+            _ = try input["data"][0].mapRows(Row.init(json:))
             Issue.record("Expected row failure")
         } catch let e as JSONError {
             #expect(e.path == ["data","0","129"])

@@ -13,15 +13,16 @@ let json = try await JSON(data: data)
 // 按声明类型把字符串总数转为整数。
 let total: Int? = json["data.total"]
 let firstName: String? = json["data.products.0.name"]
-// 只解码商品数组，不需要外层响应模型。
-let products: [Product] = try json["data.products"].decode()
+// 只解码商品数组，失败时展示空列表。
+let products: [Product] = json["data.products"]
 ```
 
 - **按声明的类型取值**　同一个 `"42"` 可以读成 `Int` 或 `String`，省去逐层解包和类型转换。
 - **动态读取与原生模型混用**　先判断业务状态，再把选中的数组交给 `JSONDecoder`。无需声明外层响应和分页模型。
+- **一份映射双向使用**　`CryoJSONCodable` 只需声明特殊字段。通过 `JSON.encode` 输出时，自动还原接口键名。
 - **按需转换，保留原文**　初始化时校验整份 UTF-8 输入并记录位置。读取某个字段时才转换它，数字 `19.9900` 也能按原样取回。
 
-[安装](#安装) · [快速上手](#快速上手) · [读取字段](#读取字段) · [处理失败](#处理失败) · [数组与模型](#数组与模型) · [数字与原文](#数字与原文) · [数据如何流转](#数据如何流转) · [性能表现](#性能表现) · [常见问题](#常见问题)
+[安装](#安装) · [快速上手](#快速上手) · [读取字段](#读取字段) · [处理失败](#处理失败) · [数组与模型](#数组与模型) · [字段映射与编码](#字段改名默认值与编码) · [数字与原文](#数字与原文) · [数据如何流转](#数据如何流转) · [性能表现](#性能表现) · [常见问题](#常见问题)
 
 ## 安装
 
@@ -91,7 +92,8 @@ let code: Int = try json["code"].read()
 // 业务成功后再构造商品模型。
 if code == 200 {
     let total: Int? = json["data.total"]
-    let products: [Product] = try json["data.products"].decode()
+    // 页面允许显示空列表，必填列表改用 try decode()。
+    let products: [Product] = json["data.products"]
     print(total ?? 0)           // 42
     print(products.map(\.name)) // ["Notebook", "Pen"]
 } else {
@@ -111,7 +113,7 @@ flowchart TD
     B --> C["保留原始字节，建立位置索引"]
     C --> D["定位 data.products"]
     D -->|"0.name"| E["读取首行名称"]
-    D -->|"decode()"| F["选中数组的字节范围"]
+    D -->|"[Product] / decode()"| F["选中数组的字节范围"]
     D -->|"rawData()"| G["复制数组原文"]
     E --> H["String"]
     F --> I["JSONDecoder"] --> J["[Product]"]
@@ -143,6 +145,22 @@ let nested: String = labels["user.name"]        // "Mia"
 let literal: String = labels[key: "user.name"]   // "Alias"
 ```
 
+### 读取链接和基础类型数组
+
+```swift
+let assets = try await JSON(string: #"{"avatar":"https://example.com/me.png","ids":["7",8]}"#)
+// 直接声明 URL?，也可以用 assets["avatar"].url。
+let avatar: URL? = assets["avatar"]
+// 由应用提供缺失链接的占位图。
+let cover: URL? = assets["cover"] ?? avatar
+// 每一项都沿用单个 Int 的转换规则。
+let ids: [Int] = assets["ids"]                    // [7, 8]
+// 需要知道哪一项失败时，改用严格读取。
+let requiredIDs = try assets["ids"].read([Int].self)
+```
+
+URL 要求非空字符串，按 Foundation 的 `URL(string:)` 构造，允许相对路径。若头像必须是 HTTPS 地址，还需自行检查 `scheme` 和 `host`。必填链接用 `try assets["avatar"].read(URL.self)`。
+
 ## 处理失败
 
 用同一个缺失的字段，看三种读取方式的区别。
@@ -151,7 +169,7 @@ let literal: String = labels[key: "user.name"]   // "Alias"
 // 标题缺失时，分别使用默认值、保留 nil 或指定占位文案。
 let title: String = json["data.title"]             // ""
 let subtitle: String? = json["data.title"]         // nil
-let display = json["data.title"].string ?? "Shop"  // "Shop"
+let display: String = json["data.title"] ?? "Shop"  // "Shop"
 
 do {
     // 必填字段用 read()，失败时可查看具体路径和原因。
@@ -179,6 +197,20 @@ print(json["data.products"][99].isMissing) // true
 ```
 
 ## 数组与模型
+
+### 按声明类型读取模型
+
+```swift
+// 单个模型没有通用默认值，越界或解码失败时得到 nil。
+let featured: Product? = json["data.products"][0]
+// 非可选数组失败时为 []，可选数组可以区分失败和真正的空列表。
+let visible: [Product] = json["data.products"]
+let fetched: [Product]? = json["data.products"]
+// 没有新数据时，使用应用提供的上一页。
+let restored: [Product] = json["data.missing"] ?? visible
+```
+
+标量数组和模型数组都要求每项有效。任何一项失败，整个数组按声明回退，不会丢掉某行或用零填充。合法的 `[]` 会保留，使用 `??` 时也不会触发回退。单个 URL 或模型请用可选类型、`??` 或严格读取，SDK 不会生成占位地址或模型。
 
 ### 只取一列，或解码整页
 
@@ -211,12 +243,70 @@ print(stock[0].itemId) // 7
 
 `stock_list` 数组是解码根。首行的 `codingPath` 从下标 0 开始。节点定位失败会抛出 `JSONError`，原生解码器抛出的错误原样传递。
 
-### 字段需要自定义转换
+### 字段改名、默认值与编码
 
-原生 `Decodable` 遵循系统类型规则。如果需要把数字 ID 转成字符串、校验金额，或在初始化时组合多个字段，可以实现 `CryoJSONParseable`。
+模型遵循 `CryoJSONCodable` 即可使用内置默认值。需要改名或自定义默认值时，只列出特殊字段。下面的接口返回了 `user_id`，缺少 `name` 和 `active`，且 `timeout_s` 是 null。
 
 ```swift
-struct PriceTag: CryoJSONParseable {
+struct Settings: CryoJSONCodable {
+    let id: Int
+    let name: String
+    let active: Bool
+    var timeout: Int
+    let avatar: URL?
+    let token: String?
+
+    // Swift 自动生成 CodingKeys，点语法可以检查属性名。
+    static let mapping = JSONMapping.keys(CodingKeys.self, [
+        .id: "user_id",
+        .name: .fallback("Guest"),
+        .timeout: .key("timeout_s").fallback(30),
+        .avatar: .encodeNull,
+        .token: .ignoreEncoding
+    ])
+}
+
+let response = try await JSON(string: #"{"settings":{"user_id":7,"timeout_s":null,"token":"demo"}}"#)
+// 用严格读取保留类型错误，缺失字段仍按模型规则处理。
+var settings = try response["settings"].decode(Settings.self)
+print(settings.name, settings.active, settings.timeout) // Guest false 30
+
+// 输出模型当前值，沿用服务端键名，不写入 token。
+settings.timeout = 60
+let payload = try JSON.encode(settings)
+let settingsText = try JSON.stringify(settings)
+print(settingsText)
+```
+
+编码结果如下，键的顺序可能不同。
+
+```json
+{"user_id":7,"name":"Guest","active":false,"timeout_s":60,"avatar":null}
+```
+
+| 字段情况 | 解码和编码规则 |
+| --- | --- |
+| 缺失或 `null` | 可选属性为 `nil`。非可选属性优先用类型匹配的 `.fallback(...)`，否则字符串为空串、数字为零、布尔为 false、数组、字典和集合为空 |
+| 必填 URL、日期、枚举和其他模型 | 没有通用默认值，缺值时需要 `.fallback(...)`，否则抛错 |
+| 类型错误或整数越界 | 不套用默认值。用 `try decode()` 获取错误。数字字符串不会自动转为整数 |
+| 输出可选属性 | 默认省略 `nil`，用 `.encodeNull` 显式写入 null。合法的 0、false 和空字符串都会保留 |
+| 单向规则 | `.ignoreEncoding` 忽略输出，`.ignoreDecoding` 将输入视为缺失。可组合为 `.key("photo_url").encodeNull` |
+
+`JSON.encode` 和 `JSON.stringify` 同样支持数组和普通 `Encodable`，可用 `using:` 传入 `JSONEncoder`。规则只在 CryoJSON 的读写入口生效。嵌套模型需要各自遵循新协议，普通 `Codable` 分支保留原生行为。字段名按字面匹配，避免将两个属性映射到同一键。请用 `.fallback` 表达缺值规则，SDK 不读取 Swift 属性声明上的初始值。
+
+显式改名时使用系统默认键策略。同时设置 `.convertFromSnakeCase`、`.convertToSnakeCase` 或自定义键转换会抛错，避免把实际存在的字段读成默认值。需要按原文定位的嵌套手动模型也要求默认解码键策略。普通 `Codable` 仍可自行设置键策略。
+
+`.ignoreEncoding` 对 CryoJSON 的映射容器生效。手写编码器若在被忽略字段上创建嵌套容器，整个编码会失败。直接调用系统 `JSONEncoder` 或从普通 `Codable` 父模型编码不会启用这些规则。发送敏感字段前，请检查实际输出。
+
+### 字段需要自定义转换
+
+需要跨层取值、校验金额或把数字 ID 转成字符串时，使用同一协议的 `.manual`，把选中的节点交给自己的初始化器。
+
+```swift
+struct PriceTag: CryoJSONCodable {
+    // 手动读取整个节点，编码仍然使用 Codable。
+    static let mapping = JSONMapping.manual { PriceTag(json: $0) }
+
     let id: String
     let price: Decimal
 
@@ -230,11 +320,11 @@ struct PriceTag: CryoJSONParseable {
 }
 
 // 数组中每个商品都会传给上面的初始化器。
-let tags = try json["data.products"].decode([PriceTag].self)
-print(tags[0].id, tags[0].price) // 7 19.99
+let tags: [PriceTag] = json["data.products"]
+if let tag = tags.first { print(tag.id, tag.price) } // 7 19.99
 ```
 
-手动模型返回 `nil` 时，数组解码在该行停止，错误路径包含下标。模型同时遵循两种协议时，`decode()` 优先使用 `Decodable`。
+手动模型返回 `nil` 时，上例得到空数组。使用 `try json["data.products"].decode([PriceTag].self)` 可以获取首个失败行的下标。模型同时遵循两种协议时，模型下标和 `decode()` 都优先使用 `Decodable`。
 
 ## 数字与原文
 
@@ -262,6 +352,8 @@ let items = try JSONDecoder().decode([Product].self, from: bytes)
 
 </details>
 
+**数值边界**　使用默认键策略时，`CryoJSONCodable` 的整数字段会拒绝非整数，Decimal 字段拒绝有损舍入，包括集合元素。普通 `Codable` 和自定义键转换下的数字遵循系统规则。某些等值指数写法的系统解析范围不同，例如 `1e128` 可能被拒绝，即使 `10e127` 可以读取。需要完整保留数字时读取字符串原文。`JSON.encode` 和 `JSON.stringify` 不会返回含裸 NaN 的非法 JSON。
+
 ## 性能表现
 
 **同一页 194 件商品，外层数据变多，解码要多花多久？**
@@ -278,6 +370,18 @@ let items = try JSONDecoder().decode([Product].self, from: bytes)
 初始化需要检查整个响应。数组内容相同时，额外的字段主要增加初始化耗时，模型解码只处理选中的数组。
 
 > Apple M4 · macOS 27.3 · Swift 6.4.4 · `-O` · 每组 48–240 次。输入为内存中的 Data，不含网络和文件读取。各列独立取中位数，总耗时不一定等于前两列之和。结果仅代表本机样本。
+
+**模型映射的成本**
+
+下表单独测量已初始化文档的读取，以及把模型数组编码到 Data 的耗时。使用同一份归档商品数据，读取 id、title 和 price。映射列将接口的 title 对应到模型的 name。每项单位为微秒。
+
+| 商品数 | 原生模型解码 | 手动读取 | 自动默认值 | 默认值和改名 | 普通编码 | 改名编码 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 20 | 18.42 | 20.79 | 37.21 | 39.38 | 19.38 | 27.21 |
+| 194 | 155.75 | 181.35 | 323.58 | 341.31 | 172.46 | 235.48 |
+| 1,000 | 781.60 | 940.23 | 1,654.23 | 1,737.46 | 881.69 | 1,207.83 |
+
+同机优化构建。194 条为归档原样，20 条取子集，1,000 条循环扩展。每组预热 10 次，测量 60–200 次，取三轮中位数的中位数。字段适配有额外成本。服务端字段稳定且不需要默认值时，普通 Codable 更快。
 
 ## 常见问题
 

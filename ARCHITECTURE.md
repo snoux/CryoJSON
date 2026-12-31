@@ -20,6 +20,18 @@ JSON 根节点 → 追加相对路径 → 选中节点
 
 只有两个公开初始化方法使用 `async throws`。小响应可直接沿用调用方的隔离上下文。超过阈值的输入由 `@concurrent` 方法处理。拿到根节点后，查值、提取原文与构造模型都同步执行。上图中的选中节点可能只保存了路径。具体何时查找字节范围，取决于调用的读取方法。旧系统的原生解码还有一项额外预检，见文末。
 
+## 声明类型如何决定读取路径
+
+Swift 编译器根据赋值目标选择下标。以同一个 `root["data.orders"]` 为例，省略类型时得到共享文档的 `JSON` 节点，声明为 `[Order]` 时才会构造数组。点路径、字面键和整数下标遵循相同规则。
+
+| 声明类型 | 选中节点后的处理 | 失败时 |
+| --- | --- | --- |
+| `Int`、`Decimal`、`URL?` 等 | [标量转换](Sources/CryoJSON/Scalars.swift)按目标类型读取原文。URL 从非空字符串构造 | 可选值为 nil，非可选数字为 0 |
+| `[Int]`、`[Decimal]`、`[URL]` 等 | 顺序扫描数组，每项执行严格标量读取。嵌套数组逐层沿用同一规则 | 遇到首个坏值停止。用 `try read()` 可定位失败下标 |
+| `Order?`、`[Order]` 等 | [模型下标](Sources/CryoJSON/ModelSubscripts.swift)复用 [decode()](Sources/CryoJSON/Models.swift)。原生模型使用所选字节区间，手动模型直接接收节点 | 单个模型返回 nil。用 `try decode()` 获取错误 |
+
+所有非可选数组失败时返回空数组，可选数组失败时返回 nil。合法空数组始终保留。单个 URL 和模型没有内置默认值，可以通过 `??` 提供。链式写法 `root["data.orders"][i]` 的中间结果保持为 JSON 节点，越界时走节点的失败处理。若先把结果赋给 Swift 数组，再访问它的下标，则需要调用方自己检查边界。
+
 ## 跟踪一页订单从输入到返回
 
 接口返回两笔订单，一笔金额是字符串，另一笔是 JSON 数字。页面只在 `code` 为 200 时读取订单。这里的判断和字段名由业务代码决定，SDK 不会自动剥离 `data`。
@@ -28,7 +40,10 @@ JSON 根节点 → 追加相对路径 → 选中节点
 import Foundation
 import CryoJSON
 
-struct Order: CryoJSONParseable {
+struct Order: CryoJSONCodable {
+    // 直接读取当前订单节点，以便同时接受字符串和数值金额。
+    static let mapping = JSONMapping.manual { Order(json: $0) }
+
     let id: Int
     let amount: Decimal
 
@@ -95,7 +110,7 @@ if code == 200 {
 
 ### 第四步，从路径找到订单列表
 
-`let orders: JSON = root["data.orders"]` 把 `data` 和 `orders` 保存为两段路径。到 `orders.decode([Order].self)` 时，Swift 根据 `Order` 遵循的协议选择[手动模型数组重载](Sources/CryoJSON/Models.swift)。
+`let orders: JSON = root["data.orders"]` 把 `data` 和 `orders` 保存为两段路径。到 `orders.decode([Order].self)` 时，[模型入口](Sources/CryoJSON/Models.swift)读取元素类型的 `.manual` 配置，直接进入顺序遍历。
 
 `mapElements` 先解析路径。第一段从根索引取出 `19..<80`。第二段进入该范围寻找 `orders`。这个对象只有 61 字节，SDK 直接扫描对象内的键和值，找到数组的范围 `29..<79`。本例没有缓存这个小对象的字段表，再次解析相同路径仍会做局部扫描。
 
@@ -139,11 +154,33 @@ print(ids.map(\.id))  // [7, 8]
 
 1. [decode](Sources/CryoJSON/Models.swift) 调用 resolve，按响应原始键查找 data 和 orders，得到相对于输入起点的字节范围 `29..<79`。缺失或越界在这里发生，JSONError 保留原始出错路径。
 2. 旧系统先在这个范围内检查可能引起 Decimal 崩溃的数字。随后 [Document.slice](Sources/CryoJSON/Document.swift) 加上输入 Data 的 startIndex，截取包含方括号的完整数组。内部不调用 rawData()，无需显式复制或重新编码。
-3. JSONDecoder 将这个数组作为根。第一笔订单模型的 codingPath 从下标 0 开始。若直接选择第一笔订单再解码，模型的 codingPath 为空。系统解码错误原样抛出，路径相对于所选节点。若模型同时遵循 Decodable 和 CryoJSONParseable，模型及数组优先使用原生解码。
+3. JSONDecoder 将这个数组作为根。第一笔订单模型的 codingPath 从下标 0 开始。若直接选择第一笔订单再解码，模型的 codingPath 为空。系统解码错误原样抛出，路径相对于所选节点。
 
 外层选择与模型映射分开。例如 `order_data` 和 `orderData` 可分别定位，convertFromSnakeCase 只处理所选节点内部的键。若同一对象多次给出同名字段，根索引、小对象扫描和子对象索引都选择首次出现的字段。原生模型内部的重名行为由系统决定。
 
 原生解码器仍需解析选中的数据。列表占据整包时，减少的工作很少。若只取聚合响应中的一小部分，或同一文档分别解码多组模型，解码器无需反复处理无关的兄弟节点。业务需要固定的完整模型时，可以直接把原始 Data 交给 JSONDecoder。
+
+## 模型规则如何参与编解码
+
+普通 `Codable` 直接走 Foundation。`CryoJSONCodable` 继承 `Codable`，通过 [JSONMapping](Sources/CryoJSON/JSONMapping.swift) 选择自动字段处理或手动读取。调用系统 JSONDecoder 或 JSONEncoder 本身不会启用这些规则。
+
+```text
+选择节点 → 解析范围
+  ├─ 普通类型 → JSONDecoder → Swift 模型
+  ├─ 自动映射 → JSONDecoder → 当前模型的键容器 → 读取字段或补值 → Swift 模型
+  └─ 手动读取 → 选中节点或逐行游标 → 注册的初始化器 → Swift 模型
+
+Swift 模型 → JSON.encode → 使用当前属性值 → 应用输出规则 → JSONEncoder → Data
+         └→ JSON.stringify → 同一编码过程 → UTF-8 字符串
+```
+
+[模型容器](Sources/CryoJSON/ModelCoding.swift)按类型决定是否应用规则。自动数组在循环前取一次元素映射，逐行交给系统解码。每个增强模型使用自己的 CodingKeys，子模型的同名属性互不影响。遇到普通 Codable 子树后，整棵子树遵循系统规则。嵌套手动模型通过当前同步解码作用域内的根节点和 codingPath 定位原始行。数字键可能有 intValue，定位时只有数组会使用整数索引，字典仍然读取原始键名。显式别名与系统键转换叠加时抛错，嵌套手动读取也要求保留原始解码键。
+
+[读取容器](Sources/CryoJSON/ModelReader.swift)先按服务端键查找。可选值缺失或为 null 时保留 nil。必填属性先尝试配置的同类型 `.fallback`，再按类型提供内置默认值。格式或类型错误向上传播，根节点缺失也不会凭空构造模型。原生合成的 `init(from:)` 决定哪些字段参与解码，不能从 Swift 属性初始值推导出缺失策略。
+
+[写入容器](Sources/CryoJSON/ModelWriter.swift)每次写字段时查一次映射表，同时确定输出键名、是否忽略和 nil 的处理方式。String、Int、Bool、Double、Float、Int64 和 UInt64 等非可选字段直接调用系统对应的编码方法，省去逐字段判断是否需要嵌套模型映射的开销。日期、Data 和特殊浮点值仍遵循调用方的 JSONEncoder 配置。手动读取的模型通过自己的 Encodable 决定输出，SDK 无法从任意初始化代码反推出原始键名和类型。
+
+手写编码在被忽略的键上申请嵌套容器时，Swift 的容器创建方法无法直接抛错。写入器先记录冲突，在模型写完、数据返回之前拒绝本次编码。映射所用枚举和实际键容器不一致时同样拒绝。编码后只对包含 NaN 字节序列的输出复查语法，防止部分系统将非有限 Decimal 写成裸 NaN，合法字符串不受影响。
 
 ## 数据变大以后，哪些工作可以省下
 
@@ -162,6 +199,8 @@ print(ids.map(\.id))  // [7, 8]
 索引保存的是位置。再次读同一笔金额仍然要做类型转换。业务逻辑多次使用同一个值时，保存转换后的标量或模型可以省下这部分工作。
 
 ## 数字转换与精度
+
+验证文档时，扫描器遇到至少 16 字节的数字或指数写法，就标记整份文档可能需要核对数字。默认键策略下的增强模型会根据 codingPath 取出整数字段和 Decimal 字段的原文，沿用严格转换并拒绝带引号的数字。数组、字典等集合中的数字遵循同样规则。标记不会预先构造任何数字。少量长数字也可能增加同一文档其他数字字段的读取成本。自定义键转换无法可靠地逆推原始路径，此时没有显式别名的字段保留 Foundation 的数值行为。
 
 [Scalars.swift](Sources/CryoJSON/Scalars.swift) 根据目标类型读取原始数字。常见的九位以内整数直接累积数字，再检查目标整数类型是否能容纳。长整数、含小数或指数的输入按原始数字和小数点位置判断能否精确转成整数。这样可以区分 `9007199254740993` 和相邻整数，也能拒绝 `1.00000000000000000001` 转成 Int。
 

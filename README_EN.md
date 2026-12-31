@@ -13,15 +13,16 @@ let json = try await JSON(data: data)
 // Read the string count as an optional integer.
 let total: Int? = json["data.total"]
 let firstName: String? = json["data.products.0.name"]
-// Decode just the product array without a response wrapper.
-let products: [Product] = try json["data.products"].decode()
+// Decode just the product array. Show an empty list if decoding fails.
+let products: [Product] = json["data.products"]
 ```
 
 - **Choose the type at the call site.** Read `"42"` as an `Int` or a `String` without walking a chain of dictionaries and casts.
 - **Mix dynamic fields with native models.** Check the status code first, then pass just the selected array to `JSONDecoder`. Skip the response and pagination wrappers.
+- **Reuse key mappings in both directions.** With `CryoJSONCodable`, list only special fields. `JSON.encode` writes the wire keys back.
 - **Convert values on demand.** CryoJSON validates the full UTF-8 input and records byte ranges during initialization. It converts a field when you read it and can return the original spelling of numbers such as `19.9900`.
 
-[Installation](#installation) · [Quick start](#quick-start) · [Reading fields](#reading-fields) · [Handling failures](#handling-failures) · [Arrays and models](#arrays-and-models) · [Numbers and raw JSON](#numbers-and-raw-json) · [Data flow](#data-flow) · [Performance](#performance) · [FAQ](#faq)
+[Installation](#installation) · [Quick start](#quick-start) · [Reading fields](#reading-fields) · [Handling failures](#handling-failures) · [Arrays and models](#arrays-and-models) · [Mapping and encoding](#rename-fields-supply-defaults-and-encode) · [Numbers and raw JSON](#numbers-and-raw-json) · [Data flow](#data-flow) · [Performance](#performance) · [FAQ](#faq)
 
 ## Installation
 
@@ -91,7 +92,8 @@ let code: Int = try json["code"].read()
 // Build product models only after the business check passes.
 if code == 200 {
     let total: Int? = json["data.total"]
-    let products: [Product] = try json["data.products"].decode()
+    // Use try decode() if the list is required.
+    let products: [Product] = json["data.products"]
     print(total ?? 0)           // 42
     print(products.map(\.name)) // ["Notebook", "Pen"]
 } else {
@@ -111,7 +113,7 @@ flowchart TD
     B --> C["Keep source bytes and index ranges"]
     C --> D["Locate data.products"]
     D -->|"0.name"| E["Read the first name"]
-    D -->|"decode()"| F["Select the array byte range"]
+    D -->|"[Product] / decode()"| F["Select the array byte range"]
     D -->|"rawData()"| G["Copy the raw array"]
     E --> H["String"]
     F --> I["JSONDecoder"] --> J["[Product]"]
@@ -143,6 +145,22 @@ let nested: String = labels["user.name"]        // "Mia"
 let literal: String = labels[key: "user.name"]   // "Alias"
 ```
 
+### Read URLs and arrays of scalars
+
+```swift
+let assets = try await JSON(string: #"{"avatar":"https://example.com/me.png","ids":["7",8]}"#)
+// Declare URL? or use assets["avatar"].url.
+let avatar: URL? = assets["avatar"]
+// Let the app choose a fallback for a missing link.
+let cover: URL? = assets["cover"] ?? avatar
+// Each element follows the same conversion rules as a single Int.
+let ids: [Int] = assets["ids"]                    // [7, 8]
+// Use a strict read to find the first invalid index.
+let requiredIDs = try assets["ids"].read([Int].self)
+```
+
+URLs require a nonempty string accepted by Foundation’s `URL(string:)`. Relative paths are valid. Check `scheme` and `host` if avatars must use HTTPS. For a required link, use `try assets["avatar"].read(URL.self)`.
+
 ## Handling failures
 
 Here’s what happens when you read the same missing field three ways.
@@ -151,7 +169,7 @@ Here’s what happens when you read the same missing field three ways.
 // Use the default, keep nil or provide your own placeholder.
 let title: String = json["data.title"]             // ""
 let subtitle: String? = json["data.title"]         // nil
-let display = json["data.title"].string ?? "Shop"  // "Shop"
+let display: String = json["data.title"] ?? "Shop"  // "Shop"
 
 do {
     // Use read() for required fields to get the failing path and reason.
@@ -179,6 +197,20 @@ print(json["data.products"][99].isMissing) // true
 ```
 
 ## Arrays and models
+
+### Read models by declaring the result type
+
+```swift
+// A single model has no universal default. An invalid row or index gives nil.
+let featured: Product? = json["data.products"][0]
+// A failed read gives [] for a nonoptional array. An optional array distinguishes failure from an empty list.
+let visible: [Product] = json["data.products"]
+let fetched: [Product]? = json["data.products"]
+// Use the previous page when the new list is missing.
+let restored: [Product] = json["data.missing"] ?? visible
+```
+
+Scalar and model arrays require every element to be valid. If one element fails, the whole array falls back without dropping rows or inserting zeros. A valid `[]` stays empty even with `??`. For a single URL or model, use an optional, supply a fallback with `??`, or read strictly. CryoJSON supplies no placeholder URL or model.
 
 ### Read one column or decode the whole page
 
@@ -211,12 +243,70 @@ print(stock[0].itemId) // 7
 
 The `stock_list` array is the decoding root. The first row’s `codingPath` starts at index 0. CryoJSON throws `JSONError` if it cannot locate the node and passes through errors thrown by the native decoder.
 
-### Customize field conversions
+### Rename fields, supply defaults and encode
 
-Native `Decodable` models follow Foundation’s type rules. Use `CryoJSONParseable` to convert a numeric ID to a string, validate a price or combine several fields in an initializer.
+Adopt `CryoJSONCodable` for built-in defaults. Only list fields that need a special rule. Here the response contains `user_id`, omits `name` and `active`, and sets `timeout_s` to null.
 
 ```swift
-struct PriceTag: CryoJSONParseable {
+struct Settings: CryoJSONCodable {
+    let id: Int
+    let name: String
+    let active: Bool
+    var timeout: Int
+    let avatar: URL?
+    let token: String?
+
+    // Swift synthesizes CodingKeys and checks the property names.
+    static let mapping = JSONMapping.keys(CodingKeys.self, [
+        .id: "user_id",
+        .name: .fallback("Guest"),
+        .timeout: .key("timeout_s").fallback(30),
+        .avatar: .encodeNull,
+        .token: .ignoreEncoding
+    ])
+}
+
+let response = try await JSON(string: #"{"settings":{"user_id":7,"timeout_s":null,"token":"demo"}}"#)
+// Strict decoding reports type errors and still applies field defaults.
+var settings = try response["settings"].decode(Settings.self)
+print(settings.name, settings.active, settings.timeout) // Guest false 30
+
+// Encode current values with the wire keys and omit the token.
+settings.timeout = 60
+let payload = try JSON.encode(settings)
+let settingsText = try JSON.stringify(settings)
+print(settingsText)
+```
+
+The encoded object may have a different key order.
+
+```json
+{"user_id":7,"name":"Guest","active":false,"timeout_s":60,"avatar":null}
+```
+
+| Field | Decoding and encoding rules |
+| --- | --- |
+| Missing or `null` | Optionals stay `nil`. Other fields use a type-matched `.fallback(...)` first, then an empty string, zero, false or an empty array, dictionary or set |
+| Required URL, date, enum or other model | Supply a fallback or a missing value throws |
+| Type mismatch or integer overflow | No fallback. Use `try decode()` for the error. Quoted numbers do not automatically become integers |
+| Optional output | Omit `nil` by default or use `.encodeNull` to write null. Zero, false and empty strings are preserved |
+| One-way rules | `.ignoreEncoding` omits output. `.ignoreDecoding` treats input as absent. Rules can be combined, as in `.key("photo_url").encodeNull` |
+
+`JSON.encode` and `JSON.stringify` also accept arrays and plain `Encodable` values. Pass an optional `JSONEncoder` with `using:`. Rules apply through CryoJSON entry points only. Opt in each nested model separately. Plain `Codable` branches retain Foundation behavior. Map keys literally and keep wire names unique. Use `.fallback` for missing fields. The SDK does not read Swift property initializers.
+
+Use the default key strategy with explicit aliases. Combining aliases with `.convertFromSnakeCase`, `.convertToSnakeCase` or a custom key transform throws to prevent silent defaults. Nested manual models also need original decoding keys. Plain `Codable` supports custom key strategies as usual.
+
+`.ignoreEncoding` applies inside CryoJSON mapping containers. Creating a nested encoding container on an ignored field fails the whole operation. Calling `JSONEncoder` directly or encoding through a plain `Codable` parent bypasses mapping rules. Check the actual output before sending sensitive fields.
+
+### Customize field conversions
+
+Use `.manual` on the same protocol for cross-level reads, amount validation or converting numeric IDs to strings. The initializer receives the selected cursor.
+
+```swift
+struct PriceTag: CryoJSONCodable {
+    // Read the whole node manually and keep Codable encoding.
+    static let mapping = JSONMapping.manual { PriceTag(json: $0) }
+
     let id: String
     let price: Decimal
 
@@ -230,11 +320,11 @@ struct PriceTag: CryoJSONParseable {
 }
 
 // Pass each product to the initializer above.
-let tags = try json["data.products"].decode([PriceTag].self)
-print(tags[0].id, tags[0].price) // 7 19.99
+let tags: [PriceTag] = json["data.products"]
+if let tag = tags.first { print(tag.id, tag.price) } // 7 19.99
 ```
 
-If the initializer returns `nil`, array decoding stops at that row and the error path includes its index. When a model conforms to both protocols, `decode()` prefers `Decodable`.
+If the initializer returns `nil`, the example returns an empty array. Use `try json["data.products"].decode([PriceTag].self)` to get the first failing index. Manual initialization controls input only. The model’s `Encodable` implementation controls output. Use `try list.mapRows { ... }` for results that retain cursors or do not conform to Codable.
 
 ## Numbers and raw JSON
 
@@ -262,6 +352,8 @@ On overflow or loss of precision, `read(Decimal.self)` throws a `JSONError` with
 
 </details>
 
+**Numeric limits**　With default keys, `CryoJSONCodable` rejects fractional integers and lossy Decimal conversions, including collection elements. Plain `Codable` and transformed keys retain Foundation’s number handling. Foundation may reject `1e128` even when it accepts the equivalent `10e127`. Read the original digits as a string to keep their exact spelling. `JSON.encode` and `JSON.stringify` reject invalid JSON containing a bare NaN.
+
 ## Performance
 
 **How much does a larger response affect the same 194 products?**
@@ -278,6 +370,18 @@ The product array stays at 10,107 bytes. Each row decodes `id`, `title` and `pri
 Initialization checks the entire response. With the array held constant, most of the extra time goes into initialization. The model decoder receives only the selected array.
 
 > Apple M4 · macOS 27.3 · Swift 6.4.4 · `-O` · 48–240 samples per case. Inputs were in memory, excluding network and file I/O. Medians are independent, so the two stages may not add up to the total. Results are specific to this setup.
+
+**How much do field rules cost?**
+
+This separate benchmark reads an initialized document and encodes a model array to Data. It uses archived products with id, title and price. The mapped model calls the title field name. Times are in microseconds.
+
+| Rows | Plain decode | Manual read | Automatic defaults | Defaults and alias | Plain encode | Mapped encode |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 20 | 18.42 | 20.79 | 37.21 | 39.38 | 19.38 | 27.21 |
+| 194 | 155.75 | 181.35 | 323.58 | 341.31 | 172.46 | 235.48 |
+| 1,000 | 781.60 | 940.23 | 1,654.23 | 1,737.46 | 881.69 | 1,207.83 |
+
+Optimized build on the same machine. The archive has 194 rows. We took a subset for 20 rows and repeated records for 1,000. Each run used 10 warm-ups and 60–200 timed samples. The table reports the median of three run medians. Plain Codable is faster when keys match and missing fields need no defaults.
 
 ## FAQ
 

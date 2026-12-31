@@ -2,12 +2,13 @@ import Foundation
 import Testing
 import CryoJSON
 
-private struct Order: Decodable {
+private struct Order: Codable {
     let id: Int
     let amount: Decimal
 }
 
-private struct User: CryoJSONParseable {
+private struct User: CryoJSONCodable {
+    static var mapping: JSONMapping { .manual(Self.init(json:)) }
     let id: String
     let avatar: String?
     let age: Int
@@ -19,12 +20,12 @@ private struct User: CryoJSONParseable {
     }
 }
 
-private struct Dual: CryoJSONParseable, Decodable {
+private struct Auto: CryoJSONCodable {
     let id: Int
-    init?(json: JSON) { id = -1 }
 }
 
-private struct Cart: CryoJSONParseable {
+private struct Cart: CryoJSONCodable {
+    static var mapping: JSONMapping { .manual(Self.init(json:)) }
     let orders: [Order]
     init?(json: JSON) {
         guard let orders: [Order] = try? json["orders"].decode() else { return nil }
@@ -132,10 +133,10 @@ private func checkError(_ node: JSON, _ reason: JSONError.Reason, _ path: [Strin
     let root = try await JSON(string: sample)
     let cart: Cart = try root["data"].decode()
     let orders = try root["data.orders"].decode([Order].self)
-    let dual: [Dual] = try root["data.orders"].decode()
-    let first = try root["data.orders.0"].decode(Dual.self)
+    let automatic: [Auto] = try root["data.orders"].decode()
+    let first = try root["data.orders.0"].decode(Auto.self)
     #expect(cart.orders.first?.amount == orders.first?.amount)
-    #expect(dual.first?.id == 1 && first.id == 1)
+    #expect(automatic.first?.id == 1 && first.id == 1)
     let users = try await JSON(string: #"[{"age":"18"},{"age":"bad"}]"#)
     do {
         _ = try users.decode([User].self)

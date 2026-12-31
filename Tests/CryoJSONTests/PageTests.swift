@@ -38,7 +38,7 @@ import CryoJSON
 }
 
 @Test func pagedModelsRetainIndependentRows() async throws {
-    struct Row: CryoJSONParseable, Sendable {
+    struct Row: Sendable {
         let node: JSON
         let id: Int
         init?(json: JSON) {
@@ -53,7 +53,7 @@ import CryoJSON
         #"{"id":\#(id),"title":"\#(padding)","\u0069d":0,"nested":[{"n":\#(id)}],"last":-\#(id)}"#
     }
     let root = try await JSON(string: #"{"data":{"list":[\#(records.joined(separator: ","))]}}"#)
-    let rows: [Row] = try root["data.list"].decode()
+    let rows: [Row] = try root["data.list"].mapRows(Row.init(json:))
     #expect(rows.map(\.id) == Array(1...100))
     await withTaskGroup(of: Bool.self) { group in
         for i in 0..<256 {

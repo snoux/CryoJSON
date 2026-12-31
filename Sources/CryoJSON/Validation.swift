@@ -215,7 +215,11 @@ struct Scanner {
                 i += 1
                 if i - frame.start >= 1024 { navigation.ends[frame.start] = i }
             case 45, 48...57:
+                let start = i
                 guard number() else { throw invalid(i) }
+                // Long coefficients and exponents can lose fractional digits in native integer decoding.
+                // 长数字或指数可能在系统整数解码时丢失小数部分。只记标志，等模型请求数字时再校验。
+                if i - start >= 16 { navigation.needsExactNumbers = true }
                 if i < bytes.count {
                     switch bytes[i] {
                     case 9, 10, 13, 32, 44, 93, 125: break
@@ -299,6 +303,7 @@ struct Scanner {
             guard digits() else { return false }
         }
         if i < bytes.count, bytes[i] == 69 || bytes[i] == 101 {
+            navigation.needsExactNumbers = true
             i += 1
             if i < bytes.count, bytes[i] == 43 || bytes[i] == 45 { i += 1 }
             guard digits() else { return false }

@@ -7,6 +7,7 @@ struct Navigation: Sendable {
     static let stride = 64
     var checkpoints: [Int: [Int]] = [:]
     var ends: [Int: Int] = [:]
+    var needsExactNumbers = false
 }
 
 final class Document: Sendable {
@@ -15,6 +16,7 @@ final class Document: Sendable {
     let root: Region
     private let rootFields: [String: Region]
     private let navigation: Navigation
+    var needsExactNumbers: Bool { navigation.needsExactNumbers }
     private let cache = OSAllocatedUnfairLock(initialState: Cache())
 
     private struct Cache: Sendable {

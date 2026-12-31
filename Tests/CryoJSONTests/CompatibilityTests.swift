@@ -67,7 +67,7 @@ import CryoJSON
 }
 
 @Test func mixedPageThresholdsAndErrorPositions() async throws {
-    struct Saved: CryoJSONParseable {
+    struct Saved {
         let row: JSON
         init?(json: JSON) {
             guard json["last"].int != nil && json["first"].int != nil else { return nil }
@@ -85,7 +85,7 @@ import CryoJSON
     let joined = records.joined(separator:", \r\n ")
     let root = try await JSON(string: "{\"rows\":[\(joined)]}")
     let list = root["rows"]
-    let models = try list.decode([Saved].self)
+    let models = try list.mapRows(Saved.init(json:))
     #expect(models.count == 130)
     for i in models.indices.reversed() {
         let node = models[i].row
@@ -95,7 +95,7 @@ import CryoJSON
     records[64] = #"{"first":64,"last":"invalid"}"#
     let bad = try await JSON(string: "[" + records.joined(separator:",") + "]")
     do {
-        _ = try bad.decode([Saved].self)
+        _ = try bad.mapRows(Saved.init(json:))
         Issue.record("Expected rejection")
     } catch let e as JSONError { #expect(e.path == ["64"]) }
 }

@@ -1,12 +1,12 @@
 import Foundation
 
-/// 支持可选和严格转换的标量。Scalar with optional and throwing conversions.
+/// 支持可选和严格转换的标量及其数组。Scalars and their arrays support optional and throwing reads.
 public protocol JSONScalar {
     /// 转换失败必须抛错。Throw if the conversion fails.
     static func read(from node: JSON) throws -> Self
 }
 
-/// 允许展示用默认值的标量。Scalar allowing a display fallback.
+/// 允许展示用默认值的类型。A type with a display fallback.
 public protocol JSONDefaultScalar: JSONScalar {
     /// 仅非可选下标使用。Used only by nonoptional subscripts.
     static var jsonDefault: Self { get }
@@ -18,7 +18,7 @@ private func isJSONNumber(_ bytes: UnsafeRawBufferPointer) -> Bool {
 }
 
 extension JSON {
-    /// 按目标类型严格转换。Convert strictly to the requested scalar.
+    /// 按目标类型严格转换。Read a scalar or an array of scalars strictly.
     public func read<T: JSONScalar>(_ type: T.Type = T.self) throws -> T {
         do { return try T.read(from: self) }
         catch let error as JSONError where error.targetType == nil {
@@ -161,6 +161,9 @@ extension JSON {
     /// 可选 Bool。Optional Bool.
     public var bool: Bool? { try? Bool.read(from: self) }
 
+    /// 读取 URL 字符串，允许相对路径。Read a URL string, including relative references.
+    public var url: URL? { try? URL.read(from: self) }
+
     /// 可选 Decimal。Optional Decimal.
     public var decimal: Decimal? { try? Decimal.read(from: self) }
 }
@@ -291,3 +294,45 @@ extension JSONDefaultScalar where Self: BinaryFloatingPoint & Decodable & Lossle
 
 extension Float: JSONDefaultScalar {}
 extension Double: JSONDefaultScalar {}
+
+extension URL: JSONScalar {
+    /// 仅接受非空 URL 字符串，不补全域名或协议。Accept nonempty URL strings without adding a host or scheme.
+    public static func read(from node: JSON) throws -> URL {
+        try node.scalar { value in
+            guard case .string(let text) = value else { throw JSONError.Reason.typeMismatch }
+            guard !text.isEmpty, let url = URL(string: text) else { throw JSONError.Reason.invalidFormat }
+            return url
+        }
+    }
+}
+
+extension Array: JSONScalar, JSONDefaultScalar where Element: JSONScalar {
+    /// 仅非可选下标使用空数组。Only nonoptional subscripts fall back to an empty array.
+    public static var jsonDefault: Self { [] }
+
+    /// 逐项严格转换，保留首个失败元素的路径。Convert strictly and report the first failing index.
+    public static func read(from node: JSON) throws -> Self {
+        try node.mapElements { item, _ in try item.read(Element.self) }
+    }
+}
+
+extension JSON {
+    // Model numbers must be numeric tokens. The dynamic API also accepts quoted numbers.
+    // 模型数字要求原生数字，不能因为走了精度校验路径就放宽对字符串的限制。
+    func exactModelNumber<T>(_ type: T.Type, path: [any CodingKey]) throws -> T {
+        let range = try resolve()
+        let first = document.first(range)
+        if first == 45 || (48...57).contains(first) {
+            if type == Decimal.self, let result = try read(Decimal.self) as? T { return result }
+            if let integer = type as? any FixedWidthInteger.Type {
+                let value = Scalar.number(document.slice(range))
+                do {
+                    if let result = try value.integer(integer) as? T { return result }
+                } catch let reason as JSONError.Reason {
+                    throw JSONError(path: failure(reason).path, reason: reason, targetType: String(describing: type))
+                }
+            }
+        }
+        throw DecodingError.typeMismatch(type, .init(codingPath: path, debugDescription: "Expected a JSON number"))
+    }
+}

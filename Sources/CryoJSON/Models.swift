@@ -1,47 +1,81 @@
 import Foundation
 
-/// 在选中节点手动映射字段，失败返回 nil。Map a selected node manually, returning nil on failure.
-public protocol CryoJSONParseable {
-    /// 按业务规则构造模型。Build a model using application rules.
-    init?(json: JSON)
-}
-
 extension JSON {
-    /// 按原始键定位节点，作为独立根交给 JSONDecoder。键策略与 codingPath 仅作用于节点内部。
-    /// Select by source keys and decode the node as a new root. Key strategies and codingPath are local to it.
+    /// 按原始键选择解码根。只有 CryoJSONCodable 模型应用增强规则。
+    /// Decode a selected node as the root. Only CryoJSONCodable models opt in to field rules.
     public func decode<T: Decodable>(_ type: T.Type = T.self, using decoder: JSONDecoder = JSONDecoder()) throws -> T {
         let range = try resolve()
+        if let model = type as? any CryoJSONCodable.Type,
+           let make = model.mapping.initializer as? (@Sendable (JSON) throws -> T?) {
+            return try makeModel(make, first: document.first(range))
+        }
+        if let array = type as? any ManualArray.Type, let rows = try array.manualRows(self) as? T {
+            return rows
+        }
         try checkNativeNumbers(type, in: range)
-        return try decoder.decode(type, from: document.slice(range))
+        let data = document.slice(range)
+        if usesMapping(type) {
+            let root = MappingRoot(node: self, strategy: decoder.keyDecodingStrategy)
+            return try MappingRoot.current.withValue(root) {
+                try decoder.decode(Mapped<T>.self, from: data).value
+            }
+        }
+        return try decoder.decode(type, from: data)
     }
 
-    /// 手动模型读取原始文档中的当前节点。Map the selected cursor without re-encoding.
-    public func decode<T: CryoJSONParseable>(_ type: T.Type = T.self) throws -> T {
-        try model(type, first: document.first(resolve()))
+    func makeModel<T>(_ make: (JSON) throws -> T?, first: UInt8) throws -> T {
+        guard first != 110 else { throw failure(.null) }
+        guard let value = try make(self) else { throw failure(.rejected(String(reflecting: T.self))) }
+        return value
     }
 
-    // Array traversal already knows the token. Avoid resolving every row a second time.
-    // 顺序遍历时已知元素首字节，直接校验并构造模型。
-    @inlinable
-    internal func model<T: CryoJSONParseable>(_ type: T.Type, first: UInt8) throws -> T {
-        if first == 110 { throw failure(.null) }
-        guard let model = T(json: self) else { throw failure(.rejected(String(reflecting: type))) }
-        return model
+    /// 直接遍历数组，适用于持有 JSON 节点等不参与 Codable 的结果。
+    /// Traverse an array directly, including results that retain cursors and are not Codable.
+    public func mapRows<T>(_ transform: (JSON) throws -> T?) throws -> [T] {
+        try mapElements(modelRows: true) { node, first in try node.makeModel(transform, first: first) }
+    }
+}
+
+private protocol ManualArray {
+    static func manualRows(_ json: JSON) throws -> Self?
+}
+
+extension Array: ManualArray where Element: CryoJSONCodable {
+    fileprivate static func manualRows(_ json: JSON) throws -> Self? {
+        guard let make = Element.mapping.initializer as? (@Sendable (JSON) throws -> Element?) else { return nil }
+        return try json.mapRows(make)
+    }
+}
+
+// A coding key with an intValue can also be a dictionary key such as "20".
+// 数字键也可能属于字典，索引还是键名由原文容器决定。
+struct MappingRoot: Sendable {
+    static let current = TaskLocal<Self?>(wrappedValue: nil)
+    let node: JSON
+    let translatesKeys: Bool
+    // User-supplied key transforms may be irreversible. Plain transformed fields retain native number semantics.
+    // 自定义键转换可能不可逆，使用该策略的普通字段沿用系统数字规则。
+    var checksNumbers: Bool { !translatesKeys && node.document.needsExactNumbers }
+
+    init(node: JSON, strategy: JSONDecoder.KeyDecodingStrategy) {
+        self.node = node
+        if case .useDefaultKeys = strategy { translatesKeys = false }
+        else { translatesKeys = true }
     }
 
-    /// 手动数组遇到坏元素立即报错。Stop at the first rejected element.
-    @inlinable
-    public func decode<T: CryoJSONParseable>(_ type: [T].Type = [T].self) throws -> [T] {
-        try mapElements(modelRows: true) { node, first in try node.model(T.self, first: first) }
-    }
-
-    /// 双协议优先原生解码。Prefer native decoding for dual conformance.
-    public func decode<T: Decodable & CryoJSONParseable>(_ type: T.Type = T.self) throws -> T {
-        try decode(type, using: JSONDecoder())
-    }
-
-    /// 双协议数组同样优先原生解码。Prefer native decoding for dual-conforming elements.
-    public func decode<T: Decodable & CryoJSONParseable>(_ type: [T].Type = [T].self) throws -> [T] {
-        try decode(type, using: JSONDecoder())
+    static func source(for path: [any CodingKey]) throws -> JSON {
+        guard let root = current.get(), !root.translatesKeys else {
+            throw DecodingError.dataCorrupted(.init(codingPath: path,
+                debugDescription: "Original JSON paths require the default key strategy"))
+        }
+        var cursor = root.node
+        for key in path {
+            if let index = key.intValue, try cursor.document.first(cursor.resolve()) == 91 {
+                cursor = cursor[index]
+            } else {
+                cursor = cursor[key: key.stringValue]
+            }
+        }
+        return cursor
     }
 }
