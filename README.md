@@ -105,20 +105,38 @@ if code == 200 {
 
 ## 数据如何流转
 
-沿用上面的响应，三个操作共享同一份文档。读取首行名称时，无需先构造整页商品。
+下图预览支持异步模型解码的读取流程。一份输入只需解析一次。选中节点后，可以读取单个字段、解码模型或取出这段 JSON 原文。
 
-```mermaid
-flowchart TD
-    A["Data / String"] --> B["校验 UTF-8 和 JSON 结构"]
-    B --> C["保留原始字节，建立位置索引"]
-    C --> D["定位 data.products"]
-    D -->|"0.name"| E["读取首行名称"]
-    D -->|"[Product] / decode()"| F["选中数组的字节范围"]
-    D -->|"rawData()"| G["复制数组原文"]
-    E --> H["String"]
-    F --> I["JSONDecoder"] --> J["[Product]"]
-    G --> K["Data"]
-```
+<table>
+  <tr>
+    <td align="center"><strong>原始输入</strong><br><code>Data</code> 或 <code>String</code></td>
+    <td align="center"><strong>→ 校验整份输入</strong><br>UTF-8 编码与 JSON 结构</td>
+    <td align="center"><strong>无效 → 抛出错误</strong></td>
+  </tr>
+  <tr>
+    <td colspan="3" align="center"><strong>↓ 校验通过，创建 JSON 文档</strong><br>保留原始字节和位置索引</td>
+  </tr>
+  <tr>
+    <td colspan="3" align="center"><strong>↓ 选择要读取的节点</strong><br>按键名、路径或下标选择，节点共享同一份文档</td>
+  </tr>
+  <tr>
+    <td align="center"><strong>↙ 读取字段</strong><br><code>read</code><br>转换为目标类型</td>
+    <td align="center"><strong>↓ 解码模型</strong><br><code>decodeAsync</code><br>在后台解码所选节点</td>
+    <td align="center"><strong>↘ 提取原文</strong><br><code>rawData</code><br>仅复制选中值的原始字节</td>
+  </tr>
+  <tr>
+    <td align="center"><strong>Swift 标量</strong></td>
+    <td align="center"><strong>模型或模型数组</strong></td>
+    <td align="center"><strong>独立的 Data</strong></td>
+  </tr>
+  <tr>
+    <td colspan="3" align="center">路径无效、类型转换失败或模型解码失败时，以上调用会抛出错误。</td>
+  </tr>
+</table>
+
+[HTML 流程图](assets/json-flow.html#zh) · 下载后可在浏览器中查看完整配色和连线。
+
+如果允许字段缺失，可以用带类型的下标读取，失败时得到 `nil` 或[默认值](#处理失败)。
 
 ## 读取字段
 

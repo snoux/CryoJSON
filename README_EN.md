@@ -105,20 +105,38 @@ If your networking code already returns `Data`, use `try await JSON(data: data)`
 
 ## Data flow
 
-All three operations share the document above. Reading the first name does not require building the whole product list.
+This preview includes asynchronous model decoding. Parse the input once. Select a node to read a field, decode a model or copy the original JSON bytes.
 
-```mermaid
-flowchart TD
-    A["Data / String"] --> B["Validate UTF-8 and JSON structure"]
-    B --> C["Keep source bytes and index ranges"]
-    C --> D["Locate data.products"]
-    D -->|"0.name"| E["Read the first name"]
-    D -->|"[Product] / decode()"| F["Select the array byte range"]
-    D -->|"rawData()"| G["Copy the raw array"]
-    E --> H["String"]
-    F --> I["JSONDecoder"] --> J["[Product]"]
-    G --> K["Data"]
-```
+<table>
+  <tr>
+    <td align="center"><strong>Input</strong><br><code>Data</code> or <code>String</code></td>
+    <td align="center"><strong>→ Validate input</strong><br>UTF-8 and JSON syntax</td>
+    <td align="center"><strong>Invalid → Throw</strong></td>
+  </tr>
+  <tr>
+    <td colspan="3" align="center"><strong>↓ Valid input creates a JSON document</strong><br>Keep the original bytes and their index</td>
+  </tr>
+  <tr>
+    <td colspan="3" align="center"><strong>↓ Select a node</strong><br>Use a key, path or index. All nodes share one document.</td>
+  </tr>
+  <tr>
+    <td align="center"><strong>↙ Read a field</strong><br><code>read</code><br>Convert to the requested type</td>
+    <td align="center"><strong>↓ Decode models</strong><br><code>decodeAsync</code><br>Decode off the main actor</td>
+    <td align="center"><strong>↘ Copy raw JSON</strong><br><code>rawData</code><br>Copy only the selected bytes</td>
+  </tr>
+  <tr>
+    <td align="center"><strong>Swift scalar</strong></td>
+    <td align="center"><strong>Model or array</strong></td>
+    <td align="center"><strong>Standalone Data</strong></td>
+  </tr>
+  <tr>
+    <td colspan="3" align="center">These calls throw if the path is invalid, conversion fails or decoding fails.</td>
+  </tr>
+</table>
+
+[HTML flowchart](assets/json-flow.html#en) · Download and open in a browser for the styled diagram.
+
+If a field can be missing, use a typed subscript to get `nil` or a [default value](#handling-failures) on failure.
 
 ## Reading fields
 

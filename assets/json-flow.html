@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CryoJSON · 数据如何流转</title>
+<style>
+* { box-sizing: border-box }
+:root {
+  color-scheme: dark;
+  --ice: #72e5f8;
+  --ink: #edf7ff;
+  --good: #59e3b6;
+  --bad: #ff9fa6;
+  --branch: #c6b5ff;
+  --gap: 32px;
+}
+body {
+  margin: 0;
+  background: #071222;
+  font: 16px/1.5 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: #b8cde2;
+}
+main {
+  margin: 0 auto;
+  max-width: 980px;
+  padding: clamp(16px, 4vw, 40px);
+  background: linear-gradient(#9ac5eb09 1px, transparent 1px),
+              linear-gradient(90deg, #9ac5eb09 1px, transparent 1px), #0c1b30;
+  background-size: 28px 28px;
+}
+#en:not(:target), #en:target ~ #zh { display: none }
+section { scroll-margin-top: 40px }
+header {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding-bottom: 20px;
+  margin-bottom: 28px;
+  border-bottom: 1px solid #35516c;
+}
+h1 { font-size: 26px; color: var(--ink); margin: 0 auto 0 0 }
+h1::before { content: "⬡"; color: var(--ice); margin-right: 10px }
+p { margin: 0; font-weight: 500 }
+a { color: var(--ice); text-underline-offset: 4px; font-size: 15px }
+table, tbody { display: block }
+td {
+  display: block;
+  position: relative;
+  padding: 15px 20px;
+  border: 1px solid #35516c;
+  border-radius: 15px;
+  background: #142940;
+  align-content: center;
+}
+strong { color: var(--ink); font-size: 19px; line-height: 1.8 }
+code { color: var(--ice); font: 600 .95em ui-monospace, Menlo, Consolas, monospace }
+@media (max-width: 720px) {
+  header { flex-wrap: wrap; gap: 6px; margin-bottom: 18px; padding-bottom: 14px }
+  header p { order: 3; width: 100% }
+  body { font-size: 15px }
+  td { padding: 12px }
+  strong { font-size: 17px }
+}
+tr { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px }
+tr + tr { margin-top: var(--gap) }
+td { text-align: center }
+tr:first-child td:first-child { background: linear-gradient(115deg, #12364a, #12243b); border-color: #317085 }
+tr:first-child td:last-child { background: #342434; border-color: #9d535e }
+tr:first-child td:last-child strong { color: var(--bad) }
+td[colspan] { grid-column: 1 / -1; justify-self: center; width: 74% }
+tr:nth-child(3) td { background: #202940; border-color: #696798 }
+tr:nth-child(2) td::before, tr:nth-child(3) td::before, tr:nth-child(4) td::before,
+tr:nth-child(5) td::before {
+  content: "";
+  position: absolute;
+  height: var(--gap);
+  border-left: 2px solid var(--ice);
+  top: -1px;
+  left: 50%;
+  transform: translate(-50%, -100%);
+}
+tr:nth-child(4) { margin-top: 52px; position: relative }
+tr:nth-child(4)::before {
+  content: "";
+  position: absolute;
+  top: -27px;
+  height: 27px;
+  left: calc(100% / 6 - 6px);
+  right: calc(100% / 6 - 6px);
+  border: 2px solid var(--branch);
+  border-bottom: none;
+  border-radius: 14px 14px 0 0;
+}
+tr:nth-child(4) td::before { display: none }
+tr:nth-child(4) td:nth-child(2)::before { display: block; height: 52px; border-color: var(--branch) }
+tr:nth-child(4) code { display: inline-block; margin: 4px 0 8px }
+tr:nth-child(5) td::before { border-color: var(--good) }
+tr:nth-child(5) td { background: #103632; border-color: #288b79; padding: 10px }
+tr:nth-child(5) strong { color: var(--good) }
+tr:last-child td {
+  background: transparent;
+  width: 100%;
+  border: none;
+  border-top: 1px solid #35516c;
+  border-radius: 0;
+  padding: 22px 0 0;
+}
+tr:last-child td::before { content: "⊗"; margin-right: 10px; color: var(--bad); font-size: 20px }
+@media (max-width: 720px) {
+  tbody { display: grid; gap: 0 8px; grid-template-columns: 56fr 44fr }
+  tr { display: contents }
+  td[colspan], tr:first-child td { grid-column: 1 / -1; width: 100% }
+  tr:first-child td + td { margin-top: 8px }
+  tr:first-child td:last-child { padding: 4px }
+  tr:nth-child(2) td, tr:nth-child(3) td { margin-top: var(--gap) }
+  tr:nth-child(2) td::before, tr:nth-child(4)::before, tr:nth-child(4) td:nth-child(2)::before,
+  tr:nth-child(5) td::before { display: none }
+  tr:nth-child(4) td, tr:nth-child(5) td { margin-top: 12px; padding: 9px 6px; min-width: 0 }
+  tr:nth-child(4) td { grid-column: 1 }
+  tr:nth-child(5) td { grid-column: 2 }
+  tr:nth-child(n+4):not(:last-child) td:nth-child(1) { grid-row: 6 }
+  tr:nth-child(n+4):not(:last-child) td:nth-child(2) { grid-row: 7 }
+  tr:nth-child(n+4):not(:last-child) td:nth-child(3) { grid-row: 8 }
+  tr:last-child td { margin-top: 16px; text-align: left }
+}
+</style>
+</head>
+<body>
+<main>
+<section id="en" lang="en">
+<header><h1>CryoJSON</h1><p>JSON parsing  /  On-demand reads</p><a href="#zh" lang="zh-Hans">简体中文</a></header>
+<table>
+  <tr>
+    <td align="center"><strong>Input</strong><br><code>Data</code> or <code>String</code></td>
+    <td align="center"><strong>→ Validate input</strong><br>UTF-8 and JSON syntax</td>
+    <td align="center"><strong>Invalid → Throw</strong></td>
+  </tr>
+  <tr>
+    <td colspan="3" align="center"><strong>↓ Valid input creates a JSON document</strong><br>Keep the original bytes and their index</td>
+  </tr>
+  <tr>
+    <td colspan="3" align="center"><strong>↓ Select a node</strong><br>Use a key, path or index. All nodes share one document.</td>
+  </tr>
+  <tr>
+    <td align="center"><strong>↙ Read a field</strong><br><code>read</code><br>Convert to the requested type</td>
+    <td align="center"><strong>↓ Decode models</strong><br><code>decodeAsync</code><br>Decode off the main actor</td>
+    <td align="center"><strong>↘ Copy raw JSON</strong><br><code>rawData</code><br>Copy only the selected bytes</td>
+  </tr>
+  <tr>
+    <td align="center"><strong>Swift scalar</strong></td>
+    <td align="center"><strong>Model or array</strong></td>
+    <td align="center"><strong>Standalone Data</strong></td>
+  </tr>
+  <tr>
+    <td colspan="3" align="center">These calls throw if the path is invalid, conversion fails or decoding fails.</td>
+  </tr>
+</table>
+</section>
+<section id="zh" lang="zh-Hans">
+<header><h1>CryoJSON</h1><p>文档解析  /  按需读取</p><a href="#en" lang="en">English</a></header>
+<table>
+  <tr>
+    <td align="center"><strong>原始输入</strong><br><code>Data</code> 或 <code>String</code></td>
+    <td align="center"><strong>→ 校验整份输入</strong><br>UTF-8 编码与 JSON 结构</td>
+    <td align="center"><strong>无效 → 抛出错误</strong></td>
+  </tr>
+  <tr>
+    <td colspan="3" align="center"><strong>↓ 校验通过，创建 JSON 文档</strong><br>保留原始字节和位置索引</td>
+  </tr>
+  <tr>
+    <td colspan="3" align="center"><strong>↓ 选择要读取的节点</strong><br>按键名、路径或下标选择，节点共享同一份文档</td>
+  </tr>
+  <tr>
+    <td align="center"><strong>↙ 读取字段</strong><br><code>read</code><br>转换为目标类型</td>
+    <td align="center"><strong>↓ 解码模型</strong><br><code>decodeAsync</code><br>在后台解码所选节点</td>
+    <td align="center"><strong>↘ 提取原文</strong><br><code>rawData</code><br>仅复制选中值的原始字节</td>
+  </tr>
+  <tr>
+    <td align="center"><strong>Swift 标量</strong></td>
+    <td align="center"><strong>模型或模型数组</strong></td>
+    <td align="center"><strong>独立的 Data</strong></td>
+  </tr>
+  <tr>
+    <td colspan="3" align="center">路径无效、类型转换失败或模型解码失败时，以上调用会抛出错误。</td>
+  </tr>
+</table>
+</section>
+</main>
+</body>
+</html>
