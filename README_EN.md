@@ -105,38 +105,38 @@ If your networking code already returns `Data`, use `try await JSON(data: data)`
 
 ## Data flow
 
-This preview includes asynchronous model decoding. Parse the input once. Select a node to read a field, decode a model or copy the original JSON bytes.
+Parse the input once. All nodes share one document. The diagram includes a preview of `decodeAsync` for background model decoding.
 
-<table>
-  <tr>
-    <td align="center"><strong>Input</strong><br><code>Data</code> or <code>String</code></td>
-    <td align="center"><strong>→ Validate input</strong><br>UTF-8 and JSON syntax</td>
-    <td align="center"><strong>Invalid → Throw</strong></td>
-  </tr>
-  <tr>
-    <td colspan="3" align="center"><strong>↓ Valid input creates a JSON document</strong><br>Keep the original bytes and their index</td>
-  </tr>
-  <tr>
-    <td colspan="3" align="center"><strong>↓ Select a node</strong><br>Use a key, path or index. All nodes share one document.</td>
-  </tr>
-  <tr>
-    <td align="center"><strong>↙ Read a field</strong><br><code>read</code><br>Convert to the requested type</td>
-    <td align="center"><strong>↓ Decode models</strong><br><code>decodeAsync</code><br>Decode off the main actor</td>
-    <td align="center"><strong>↘ Copy raw JSON</strong><br><code>rawData</code><br>Copy only the selected bytes</td>
-  </tr>
-  <tr>
-    <td align="center"><strong>Swift scalar</strong></td>
-    <td align="center"><strong>Model or array</strong></td>
-    <td align="center"><strong>Standalone Data</strong></td>
-  </tr>
-  <tr>
-    <td colspan="3" align="center">These calls throw if the path is invalid, conversion fails or decoding fails.</td>
-  </tr>
-</table>
+```mermaid
+flowchart TB
+    accTitle: CryoJSON · Data flow
+    accDescr: Validate the input once and share the document across nodes. Read a field, decode a model or copy raw JSON.
 
-[HTML flowchart](assets/json-flow.html#en) · Download and open in a browser for the styled diagram.
+    Input("Input<br/>Data or String"):::entry --> Check("Validate the input<br/>UTF-8 and JSON syntax"):::step
+    Check -->|Valid| Document("Create the document<br/>Keep bytes and their index"):::step
+    Check -.->|Invalid| Error("✕　Throw an error"):::error
+    Document --> Node("Select a node<br/>Use a key, path or index"):::select
 
-If a field can be missing, use a typed subscript to get `nil` or a [default value](#handling-failures) on failure.
+    Node --> Field("Read a field<br/>read<br/>Convert to a target type"):::step
+    Node --> Model("Decode a model<br/>decodeAsync<br/>Run in the background"):::step
+    Node --> Raw("Extract raw JSON<br/>rawData<br/>Copy the selected bytes"):::step
+    Field --> Value("Swift scalar"):::success
+    Model --> Models("Model or array"):::success
+    Raw --> Data("Standalone Data"):::success
+
+    linkStyle 0,1,3 stroke:#32AAC5,stroke-width:2px
+    linkStyle 2 stroke:#DF7080,stroke-width:2px
+    linkStyle 4,5,6 stroke:#9786DD,stroke-width:2px
+    linkStyle 7,8,9 stroke:#20AE86,stroke-width:2px
+
+    classDef entry fill:#12364A,stroke:#38A9C4,color:#EAF9FF
+    classDef step fill:#142940,stroke:#477DA3,color:#EAF4FF
+    classDef select fill:#242D4C,stroke:#9786DD,color:#F3EEFF
+    classDef success fill:#103632,stroke:#28B788,color:#79F1C7
+    classDef error fill:#392636,stroke:#DF7080,color:#FFB9BE
+```
+
+All three methods throw if the path is invalid. Conversion and decoding errors also throw. For optional fields, use a typed subscript to get `nil` or a [default value](#handling-failures).
 
 ## Reading fields
 

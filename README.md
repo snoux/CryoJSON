@@ -105,38 +105,38 @@ if code == 200 {
 
 ## 数据如何流转
 
-下图预览支持异步模型解码的读取流程。一份输入只需解析一次。选中节点后，可以读取单个字段、解码模型或取出这段 JSON 原文。
+输入只需解析一次，所有节点共享同一份文档。图中包含开发中的异步解码方法 `decodeAsync`。
 
-<table>
-  <tr>
-    <td align="center"><strong>原始输入</strong><br><code>Data</code> 或 <code>String</code></td>
-    <td align="center"><strong>→ 校验整份输入</strong><br>UTF-8 编码与 JSON 结构</td>
-    <td align="center"><strong>无效 → 抛出错误</strong></td>
-  </tr>
-  <tr>
-    <td colspan="3" align="center"><strong>↓ 校验通过，创建 JSON 文档</strong><br>保留原始字节和位置索引</td>
-  </tr>
-  <tr>
-    <td colspan="3" align="center"><strong>↓ 选择要读取的节点</strong><br>按键名、路径或下标选择，节点共享同一份文档</td>
-  </tr>
-  <tr>
-    <td align="center"><strong>↙ 读取字段</strong><br><code>read</code><br>转换为目标类型</td>
-    <td align="center"><strong>↓ 解码模型</strong><br><code>decodeAsync</code><br>在后台解码所选节点</td>
-    <td align="center"><strong>↘ 提取原文</strong><br><code>rawData</code><br>仅复制选中值的原始字节</td>
-  </tr>
-  <tr>
-    <td align="center"><strong>Swift 标量</strong></td>
-    <td align="center"><strong>模型或模型数组</strong></td>
-    <td align="center"><strong>独立的 Data</strong></td>
-  </tr>
-  <tr>
-    <td colspan="3" align="center">路径无效、类型转换失败或模型解码失败时，以上调用会抛出错误。</td>
-  </tr>
-</table>
+```mermaid
+flowchart TB
+    accTitle: CryoJSON · 数据如何流转
+    accDescr: 校验输入后，各节点共享文档。按需读取字段、解码模型或提取原文。
 
-[HTML 流程图](assets/json-flow.html#zh) · 下载后可在浏览器中查看完整配色和连线。
+    Input("原始输入<br/>Data 或 String"):::entry --> Check("校验整份输入<br/>UTF-8 编码与 JSON 结构"):::step
+    Check -->|通过| Document("创建 JSON 文档<br/>保留原始字节和位置索引"):::step
+    Check -.->|无效| Error("✕　抛出错误"):::error
+    Document --> Node("选择要读取的节点<br/>按键名、路径或下标选择"):::select
 
-如果允许字段缺失，可以用带类型的下标读取，失败时得到 `nil` 或[默认值](#处理失败)。
+    Node --> Field("读取字段<br/>read<br/>转换为目标类型"):::step
+    Node --> Model("解码模型<br/>decodeAsync<br/>在后台解码所选节点"):::step
+    Node --> Raw("提取原文<br/>rawData<br/>复制所选值的原始字节"):::step
+    Field --> Value("Swift 标量"):::success
+    Model --> Models("模型或模型数组"):::success
+    Raw --> Data("独立的 Data"):::success
+
+    linkStyle 0,1,3 stroke:#32AAC5,stroke-width:2px
+    linkStyle 2 stroke:#DF7080,stroke-width:2px
+    linkStyle 4,5,6 stroke:#9786DD,stroke-width:2px
+    linkStyle 7,8,9 stroke:#20AE86,stroke-width:2px
+
+    classDef entry fill:#12364A,stroke:#38A9C4,color:#EAF9FF
+    classDef step fill:#142940,stroke:#477DA3,color:#EAF4FF
+    classDef select fill:#242D4C,stroke:#9786DD,color:#F3EEFF
+    classDef success fill:#103632,stroke:#28B788,color:#79F1C7
+    classDef error fill:#392636,stroke:#DF7080,color:#FFB9BE
+```
+
+图中的三种方法在路径无效时都会抛错。字段转换或模型解码失败也会抛错。允许缺值时，可用带类型的下标获取 `nil` 或[默认值](#处理失败)。
 
 ## 读取字段
 
