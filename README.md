@@ -112,14 +112,14 @@ flowchart TB
     accTitle: CryoJSON · 数据如何流转
     accDescr: 校验输入后，各节点共享文档。按需读取字段、解码模型或提取原文。
 
-    Input("原始输入<br/>Data 或 String"):::entry --> Check("校验整份输入<br/>UTF-8 编码与 JSON 结构"):::step
-    Check -->|通过| Document("创建 JSON 文档<br/>保留原始字节和位置索引"):::step
-    Check -.->|无效| Error("✕　抛出错误"):::error
-    Document --> Node("选择要读取的节点<br/>按键名、路径或下标选择"):::select
+    Input("原始输入<br/>Data 或 String"):::entry --> Check("校验整份输入<br/>UTF-8 编码<br/>JSON 结构"):::step
+    Check -->|通过| Document("创建文档<br/>保留原始字节<br/>建立位置索引"):::step
+    Check -.->|无效| Error("✕ 抛出错误"):::error
+    Document --> Node("选择节点<br/>按键名、路径<br/>或数组下标"):::select
 
-    Node --> Field("读取字段<br/>read<br/>转换为目标类型"):::step
-    Node --> Model("解码模型<br/>decodeAsync<br/>在后台解码所选节点"):::step
-    Node --> Raw("提取原文<br/>rawData<br/>复制所选值的原始字节"):::step
+    Node --> Field("读取字段<br/>read<br/>按目标类型转换"):::step
+    Node --> Model("解码模型<br/>decodeAsync<br/>后台解码"):::step
+    Node --> Raw("提取原文<br/>rawData<br/>复制原始字节"):::step
     Field --> Value("Swift 标量"):::success
     Model --> Models("模型或模型数组"):::success
     Raw --> Data("独立的 Data"):::success

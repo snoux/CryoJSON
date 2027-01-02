@@ -112,17 +112,17 @@ flowchart TB
     accTitle: CryoJSON · Data flow
     accDescr: Validate the input once and share the document across nodes. Read a field, decode a model or copy raw JSON.
 
-    Input("Input<br/>Data or String"):::entry --> Check("Validate the input<br/>UTF-8 and JSON syntax"):::step
-    Check -->|Valid| Document("Create the document<br/>Keep bytes and their index"):::step
-    Check -.->|Invalid| Error("✕　Throw an error"):::error
-    Document --> Node("Select a node<br/>Use a key, path or index"):::select
+    Input("Input<br/>Data or String"):::entry --> Check("Validate input<br/>UTF-8 and<br/>JSON syntax"):::step
+    Check -->|Valid| Document("Build document<br/>Keep bytes<br/>and their index"):::step
+    Check -.->|Invalid| Error("✕ Throw"):::error
+    Document --> Node("Select a node<br/>By key, path<br/>or array index"):::select
 
-    Node --> Field("Read a field<br/>read<br/>Convert to a target type"):::step
-    Node --> Model("Decode a model<br/>decodeAsync<br/>Run in the background"):::step
-    Node --> Raw("Extract raw JSON<br/>rawData<br/>Copy the selected bytes"):::step
+    Node --> Field("Read a field<br/>read<br/>Convert type"):::step
+    Node --> Model("Decode models<br/>decodeAsync<br/>Off main actor"):::step
+    Node --> Raw("Copy raw JSON<br/>rawData<br/>Selected bytes"):::step
     Field --> Value("Swift scalar"):::success
     Model --> Models("Model or array"):::success
-    Raw --> Data("Standalone Data"):::success
+    Raw --> Data("Data copy"):::success
 
     linkStyle 0,1,3 stroke:#32AAC5,stroke-width:2px
     linkStyle 2 stroke:#DF7080,stroke-width:2px
