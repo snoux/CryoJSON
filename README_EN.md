@@ -117,10 +117,10 @@ flowchart TB
     Check -.->|Invalid| Error("✕ Throw"):::error
     Document --> Node("Select a node<br/>By key, path<br/>or array index"):::select
 
-    Node --> Field("Read a field<br/>read<br/>Convert type"):::step
+    Node --> Field("Read a field<br/>Subscript or<br/>read()"):::step
     Node --> Model("Decode models<br/>decodeAsync<br/>Off main actor"):::step
     Node --> Raw("Copy raw JSON<br/>rawData<br/>Selected bytes"):::step
-    Field --> Value("Swift scalar"):::success
+    Field --> Value("Int, String, etc."):::success
     Model --> Models("Model or array"):::success
     Raw --> Data("Data copy"):::success
 
@@ -136,9 +136,20 @@ flowchart TB
     classDef error fill:#392636,stroke:#DF7080,color:#FFB9BE
 ```
 
-All three methods throw if the path is invalid. Conversion and decoding errors also throw. For optional fields, use a typed subscript to get `nil` or a [default value](#handling-failures).
+Both `decodeAsync` and `rawData()` throw on an invalid path. When reading a field, you can choose a default value, `nil` or an error.
 
 ## Reading fields
+
+**Use a subscript and declare the type you want.** CryoJSON converts the string `"42"` at `data.total` to the integer `42` in all three examples. The difference is how each handles a missing field, `null` or a failed conversion.
+
+```swift
+// Compare "42" with an invalid value such as "abc".
+let displayTotal: Int = json["data.total"]                // 42, or 0 on failure
+let optionalTotal: Int? = json["data.total"]              // 42, or nil on failure
+let requiredTotal = try json["data.total"].read(Int.self) // 42, or throws JSONError
+```
+
+Use `Int?` to distinguish a real zero from an unavailable count. Use [`read()`](#handling-failures) to find out which field failed and why.
 
 Paths start at the current node. Use a dotted path for one lookup or keep a node for several reads.
 
@@ -181,7 +192,7 @@ URLs require a nonempty string accepted by Foundation’s `URL(string:)`. Relati
 
 ## Handling failures
 
-Here’s what happens when you read the same missing field three ways.
+When a field is missing, null or invalid, nonoptional numbers default to `0`, strings to `""` and booleans to `false`. Use `??` to supply your own default.
 
 ```swift
 // Use the default, keep nil or provide your own placeholder.
@@ -199,11 +210,7 @@ do {
 }
 ```
 
-| Use case | Syntax | Missing, null or invalid value |
-| --- | --- | --- |
-| Display fallback | `let value: Int = json["count"]` | Numbers default to `0`, strings to `""` and booleans to `false` |
-| Optional field | `let value: Int? = json["count"]` or `.int` | `nil` |
-| Required field | `try json["count"].read(Int.self)` | Throws `JSONError` with `path`, `reason` and `targetType` |
+`JSONError` identifies the field with `path`, explains the failure with `reason` and records the requested type in `targetType`.
 
 Inspect the node to distinguish an explicit `null` from an absent field.
 

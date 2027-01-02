@@ -117,10 +117,10 @@ flowchart TB
     Check -.->|无效| Error("✕ 抛出错误"):::error
     Document --> Node("选择节点<br/>按键名、路径<br/>或数组下标"):::select
 
-    Node --> Field("读取字段<br/>read<br/>按目标类型转换"):::step
+    Node --> Field("读取字段<br/>下标或 read()"):::step
     Node --> Model("解码模型<br/>decodeAsync<br/>后台解码"):::step
     Node --> Raw("提取原文<br/>rawData<br/>复制原始字节"):::step
-    Field --> Value("Swift 标量"):::success
+    Field --> Value("Int、String 等"):::success
     Model --> Models("模型或模型数组"):::success
     Raw --> Data("独立的 Data"):::success
 
@@ -136,9 +136,20 @@ flowchart TB
     classDef error fill:#392636,stroke:#DF7080,color:#FFB9BE
 ```
 
-图中的三种方法在路径无效时都会抛错。字段转换或模型解码失败也会抛错。允许缺值时，可用带类型的下标获取 `nil` 或[默认值](#处理失败)。
+`decodeAsync` 和 `rawData()` 在路径无效时会抛错。读取单个字段时，你可以选择失败后返回默认值、保留 `nil` 或抛错。
 
 ## 读取字段
+
+**直接用下标取值，CryoJSON 会按声明的类型转换。** 上例的 `data.total` 是字符串 `"42"`。下面三种写法都能读到整数 `42`，区别在于字段缺失、为 `null` 或无法转换时如何处理。
+
+```swift
+// 对比服务器返回 "42" 和 "abc" 时的结果。
+let displayTotal: Int = json["data.total"]                // 42，失败时返回 0
+let optionalTotal: Int? = json["data.total"]              // 42，失败时返回 nil
+let requiredTotal = try json["data.total"].read(Int.self) // 42，失败时抛出 JSONError
+```
+
+如果要区分“总数为 0”和“没读到总数”，用 `Int?`。需要知道失败的字段和原因时，用 [`read()`](#处理失败)。
 
 路径从当前节点开始。可以一次写完整条路径，也可以保存常用的中间节点。
 
@@ -181,7 +192,7 @@ URL 要求非空字符串，按 Foundation 的 `URL(string:)` 构造，允许相
 
 ## 处理失败
 
-用同一个缺失的字段，看三种读取方式的区别。
+字段缺失、为 `null` 或转换失败时，非可选的数字、字符串和布尔值分别回退到 `0`、`""` 和 `false`。用 `??` 可以指定自己的默认值。
 
 ```swift
 // 标题缺失时，分别使用默认值、保留 nil 或指定占位文案。
@@ -199,11 +210,7 @@ do {
 }
 ```
 
-| 用途 | 写法 | 缺失、null 或转换失败 |
-| --- | --- | --- |
-| 页面展示 | `let value: Int = json["count"]` | 数字为 `0`，字符串为 `""`，布尔为 `false` |
-| 可选字段 | `let value: Int? = json["count"]` 或 `.int` | `nil` |
-| 必填字段 | `try json["count"].read(Int.self)` | 抛出 `JSONError`，可检查 `path`、`reason` 和 `targetType` |
+`JSONError` 会记录字段路径 `path`、失败原因 `reason` 和目标类型 `targetType`。
 
 需要区分服务端明确返回的 `null` 和缺失字段时，直接检查节点。
 
